@@ -369,7 +369,7 @@ describe("Expanded Factory ticket", () => {
     });
     renderHome(true);
     const panel = await openTicketCard();
-    fireEvent.click(await within(panel).findByRole("button", { name: "Edit" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit description" }));
     const description = within(panel).getByRole("textbox", { name: "Description" });
     fireEvent.change(description, { target: { value: "Keep unsaved edit" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save" }));
@@ -427,7 +427,7 @@ describe("Expanded Factory ticket", () => {
     });
     renderHome(true);
     const panel = await openTicketCard();
-    fireEvent.click(await within(panel).findByRole("button", { name: "Edit" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit description" }));
     const title = within(panel).getByRole("textbox", { name: "Title" });
     const description = within(panel).getByRole("textbox", { name: "Description" });
     expect(title.closest("header")).not.toBeNull();
@@ -1089,7 +1089,7 @@ describe("Factory ticket board levels", () => {
     const client = renderHome(true);
     const panel = await openTicketCard();
     await within(panel).findByText("Seen on staging too.");
-    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit description" }));
     fireEvent.change(within(panel).getByRole("textbox", { name: "Title" }), {
       target: { value: "Pending title draft" },
     });
@@ -1106,8 +1106,11 @@ describe("Factory ticket board levels", () => {
     denied = false;
     fireEvent.click(within(panel).getByRole("button", { name: "Try again" }));
     await within(panel).findByText("Seen on staging too.");
+    // An authoritative read refusal drops the ticket's stored drafts.
+    expect(within(panel).queryByRole("textbox", { name: "Title" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit description" }));
     expect(within(panel).getByRole("textbox", { name: "Title" })).toHaveValue(
-      "Pending title draft",
+      "Fix the login redirect",
     );
   });
 
@@ -1142,7 +1145,7 @@ describe("Factory ticket board levels", () => {
     const panel = await openTicketCard();
     await within(panel).findByText("Seen on staging too.");
     const registrations = vi.mocked(watchTicketActivity).mock.calls.length;
-    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit description" }));
     fireEvent.change(within(panel).getByRole("textbox", { name: "Title" }), {
       target: { value: "Pending title draft" },
     });
@@ -1183,7 +1186,7 @@ describe("Factory ticket board levels", () => {
     expect(vi.mocked(watchTicketActivity).mock.calls.length).toBe(registrations + 1);
     expect(within(panel).queryByDisplayValue("Pending title draft")).toBeNull();
     expect(within(panel).queryByRole("textbox", { name: "Title" })).toBeNull();
-    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit description" }));
     expect(within(panel).getByRole("textbox", { name: "Title" })).toHaveValue(
       "Fix the login redirect",
     );
@@ -1269,7 +1272,7 @@ describe("Factory ticket board levels", () => {
     expect(screen.queryByRole("button", { name: /New ticket/ })).toBeNull();
     expect(within(panel).queryByRole("textbox", { name: "Comment" })).toBeNull();
     expect(within(panel).queryByRole("combobox", { name: "Stage" })).toBeNull();
-    expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Edit description" })).toBeNull();
     await waitFor(() =>
       expect(recorded).toContainEqual({
         method: "POST",
@@ -1721,7 +1724,7 @@ describe("Factory ticket board levels", () => {
     expect(await within(panel).findByRole("alert")).toHaveTextContent(
       "You can't do this: This needs Editor access to the project",
     );
-    fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Edit description" }));
     fireEvent.change(within(panel).getByRole("textbox", { name: "Title" }), {
       target: { value: "Keep my edit" },
     });
@@ -1919,10 +1922,10 @@ describe("Factory board cursor and draft handling", () => {
     renderHome(true);
     const panel = await openTicketCard();
     expect(await within(panel).findByRole("alert")).toHaveTextContent("Couldn’t load this ticket.");
-    expect(within(panel).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Edit description" })).toBeNull();
     unavailable = false;
     fireEvent.click(within(panel).getByRole("button", { name: "Try again" }));
-    expect(await within(panel).findByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(await within(panel).findByRole("button", { name: "Edit description" })).toBeEnabled();
     expect(within(panel).getByRole("combobox", { name: "Stage" })).toHaveTextContent("Open");
     expect(within(panel).getByRole("textbox", { name: "Comment" })).toBeInTheDocument();
     expect(
@@ -2043,7 +2046,7 @@ describe("Factory board cursor and draft handling", () => {
     });
     renderHome(true);
     const panel = await openTicketCard();
-    fireEvent.click(await within(panel).findByRole("button", { name: "Edit" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: "Edit description" }));
     expect(within(panel).getByRole("textbox", { name: "Title" }).closest("header")).not.toBeNull();
     fireEvent.change(within(panel).getByRole("textbox", { name: "Title" }), {
       target: { value: "Keep my title draft" },
@@ -2060,7 +2063,9 @@ describe("Factory board cursor and draft handling", () => {
     save.focus();
     fireEvent.click(save);
     await waitFor(() => expect(within(panel).queryByRole("textbox", { name: "Title" })).toBeNull());
-    await waitFor(() => expect(within(panel).getByRole("button", { name: "Edit" })).toHaveFocus());
+    await waitFor(() =>
+      expect(within(panel).getByRole("button", { name: "Edit description" })).toHaveFocus(),
+    );
     expect(recorded).toContainEqual({
       method: "PATCH",
       path: `/v1/projects/${PROJECT_ID}/tickets/${TICKET_ID}`,
