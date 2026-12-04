@@ -10073,6 +10073,19 @@ async def _auto_create_claude_terminal(
             extra={"session_id": session_id},
         )
         _launch_config_resolution_failed = True
+    if (
+        session_model_override
+        and session_model_override == os.environ.get("OMNIGENT_CLAUDE_PICKER_MODEL")
+        and not launch_metadata.routing_enabled
+        and claude_binding is None
+        and (agent_spec is None or agent_spec.executor.auth is None)
+    ):
+        from omnigent.harnesses.claude_native.main import configured_claude_picker_provider
+
+        picker_provider = await asyncio.to_thread(configured_claude_picker_provider)
+        if picker_provider is not None:
+            _, claude_config = picker_provider
+            _launch_config_resolution_failed = False
     # A transient resolver failure must not be cached as "no provider configured".
     # A routed session's turn-1 ``/model`` can only reach ids this launch env
     # spells, so point the family aliases at the router's frozen arms before the

@@ -652,6 +652,11 @@ _RUNNER_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "DATABRICKS_CONFIG_FILE",
         # Discovery and invocation must read the same harness config directories.
         "CLAUDE_CONFIG_DIR",
+        "OMNIGENT_CLAUDE_PICKER_PROVIDER",
+        "OMNIGENT_CLAUDE_PICKER_MODEL",
+        "OMNIGENT_CLAUDE_PICKER_CONTEXT_TOKENS",
+        "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME",
+        "ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION",
         "CODEX_HOME",
         # Forge CLI config selectors must agree across CLI, daemon, and runner.
         # Forward paths and hosts; bearer-token environment variables remain excluded.
@@ -4371,6 +4376,7 @@ class HostProcess:
         """
         from omnigent.harnesses.claude_native.main import (
             claude_launch_catalog,
+            configured_claude_picker_provider,
             resolve_native_claude_config,
         )
 
@@ -4383,6 +4389,14 @@ class HostProcess:
         if rows is None:
             return None
         routable = list(config.routable_models) if config is not None else []
+        try:
+            extra = await asyncio.to_thread(configured_claude_picker_provider)
+        except ValueError:
+            _logger.warning("Invalid additional Claude picker provider", exc_info=True)
+            extra = None
+        if extra is not None:
+            row, _ = extra
+            rows = [existing for existing in rows if existing.get("model") != row["model"]] + [row]
         return ModelOptionsResult(models=rows, routable_models=routable)
 
     async def _handle_model_options(

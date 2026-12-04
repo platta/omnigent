@@ -3747,6 +3747,46 @@ def _connect_broker_claude_config() -> ClaudeNativeUcodeConfig | None:
     return ClaudeNativeUcodeConfig(env=env, api_key_helper=api_key_helper, model=model)
 
 
+def configured_claude_picker_provider() -> tuple[dict[str, object], ClaudeNativeUcodeConfig] | None:
+    """Resolve the host-owned additional Claude picker entry."""
+    provider_name = os.environ.get("OMNIGENT_CLAUDE_PICKER_PROVIDER", "").strip()
+    if not provider_name:
+        return None
+
+    from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
+    from omnigent.onboarding.detected import resolve_named_provider
+    from omnigent.onboarding.provider_config import load_config
+
+    host_config = load_config()
+    if binding_for_harness(load_runtime_inference_config(host_config), "claude-native"):
+        return None
+    provider = resolve_named_provider(provider_name, host_config)
+    config = _native_claude_config_from_entry(provider) if provider is not None else None
+    if config is None or not config.model or not config.api_key_helper:
+        raise ValueError(f"Claude picker provider {provider_name!r} has no usable model or credential")
+
+    model = config.model
+    if model != os.environ.get("OMNIGENT_CLAUDE_PICKER_MODEL"):
+        raise ValueError(f"Claude picker provider {provider_name!r} does not match the configured model")
+    name = os.environ.get("ANTHROPIC_CUSTOM_MODEL_OPTION_NAME") or model
+    env = {
+        **config.env,
+        _ANTHROPIC_CUSTOM_MODEL_OPTION_ENV: model,
+        _ANTHROPIC_CUSTOM_MODEL_OPTION_NAME_ENV: name,
+    }
+    description = os.environ.get("ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION")
+    if description:
+        env["ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION"] = description
+    context = os.environ.get("OMNIGENT_CLAUDE_PICKER_CONTEXT_TOKENS")
+    if context:
+        env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = context
+    row: dict[str, object] = {
+        "id": model, "model": model, "displayName": name,
+        "source": {"kind": "local", "name": provider_name, "label": provider_name},
+    }
+    return row, replace(config, env=env)
+
+
 def resolve_native_claude_config(
     *,
     spec: AgentSpec | None,
