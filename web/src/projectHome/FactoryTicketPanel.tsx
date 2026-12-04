@@ -45,6 +45,7 @@ import { CopyTicketLinkButton, FactoryRelatedTickets } from "./FactoryRelatedTic
 import { RoleMentionTextarea } from "./FactoryRoleMentions";
 import { StageIcon } from "./FactoryStageAppearance";
 import { FactoryTicketActivity } from "./FactoryTicketActivity";
+import { FactoryTicketAttachments } from "./FactoryTicketAttachments";
 import { FactoryTicketDecision } from "./FactoryTicketDecisionPanel";
 import {
   TicketAssigneePicker,
@@ -83,6 +84,7 @@ export function FactoryTicketPanel({
   activityPaused = false,
   returnFocusSessionId = null,
   onFocusReturned,
+  permissionLevel,
   ...layout
 }: {
   projectId: string;
@@ -94,6 +96,7 @@ export function FactoryTicketPanel({
   /** The role chat just closed, whose card takes focus back. */
   returnFocusSessionId?: string | null;
   onFocusReturned?: () => void;
+  permissionLevel?: number;
 } & TicketPanelLayoutProps) {
   const client = useQueryClient();
   // Removals arrive through the activity's watch, which pauses under a chat, so the ticket,
@@ -408,6 +411,12 @@ export function FactoryTicketPanel({
           </section>
           {edit.isError && <WriteError error={edit.error} />}
           {changeStage.isError && <WriteError error={changeStage.error} />}
+          <FactoryTicketAttachments
+            projectId={projectId}
+            ticketId={ticketId}
+            canEdit={canEdit}
+            level={permissionLevel}
+          />
           {ticket.ask && (
             <FactoryTicketDecision
               ask={ticket.ask}
