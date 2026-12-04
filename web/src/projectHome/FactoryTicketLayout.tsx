@@ -5,6 +5,7 @@ import { useElementWidth } from "@/hooks/useElementWidth";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 import { Link } from "@/lib/routing";
 import { cn } from "@/lib/utils";
+import { useScrollRestore } from "@/shell/useScrollRestore";
 
 const TWO_COLUMN_MIN_WIDTH_PX = 900;
 
@@ -17,6 +18,8 @@ export function FactoryTicketLayout({
   onExpandedChange,
   onClose,
   properties,
+  scrollKey,
+  restoreScroll = true,
   actions,
   children,
 }: {
@@ -29,9 +32,15 @@ export function FactoryTicketLayout({
   onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
   properties?: ReactNode;
+  /** Stable ticket identity for restoring its reading position after closing. */
+  scrollKey?: string;
+  /** Explicit activity navigation takes precedence over a saved reading position. */
+  restoreScroll?: boolean;
   children: (twoColumns: boolean) => ReactNode;
 }) {
   const panelRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const onScroll = useScrollRestore(mainRef, scrollKey ?? null, true, restoreScroll);
   const phone = useIsMobileViewport();
   const width = useElementWidth(panelRef);
   const twoColumns =
@@ -61,6 +70,7 @@ export function FactoryTicketLayout({
         <div hidden={!phone && !expanded} className={cn((phone || expanded) && "contents")}>
           <Link
             to={boardHref}
+            replace={phone}
             className={cn(
               "shrink-0 text-sm text-muted-foreground hover:underline",
               phone && "flex min-h-10 items-center gap-2",
@@ -115,6 +125,8 @@ export function FactoryTicketLayout({
       </header>
       <div className="flex min-h-0 flex-1">
         <div
+          ref={mainRef}
+          onScroll={onScroll}
           data-testid="factory-ticket-main"
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
         >

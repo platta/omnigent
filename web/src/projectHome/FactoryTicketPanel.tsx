@@ -51,11 +51,12 @@ import {
 import { activeStages, endStages, isEndStage } from "@/lib/factoryStages";
 import { ApiError } from "@/lib/sessionsApi";
 import { sessionUpdatesSocket } from "@/lib/sessionUpdatesSocket";
+import { useSearchParams } from "@/lib/routing";
 import { SessionUpdatedLabel } from "@/shell/sessionRowMeta";
 import { CopyTicketLinkButton, FactoryRelatedTickets } from "./FactoryRelatedTickets";
 import { RoleMentionTextarea } from "./FactoryRoleMentions";
 import { StageIcon } from "./FactoryStageAppearance";
-import { FactoryTicketActivity } from "./FactoryTicketActivity";
+import { FactoryTicketActivity, parseEventPosition } from "./FactoryTicketActivity";
 import { FactoryTicketDecision } from "./FactoryTicketDecisionPanel";
 import {
   TicketAssigneePicker,
@@ -111,6 +112,7 @@ export function FactoryTicketPanel({
   onFocusReturned?: () => void;
 } & TicketPanelLayoutProps) {
   const client = useQueryClient();
+  const [search] = useSearchParams();
   // Removals arrive through the activity's watch, which pauses under a chat, so the ticket,
   // the pull requests linked meanwhile and their statuses are read again once the chat closes.
   const wasPaused = useRef(activityPaused);
@@ -361,6 +363,10 @@ export function FactoryTicketPanel({
         />
       }
       properties={properties}
+      scrollKey={
+        activityPaused ? undefined : JSON.stringify(["factory-ticket", projectId, ticketId])
+      }
+      restoreScroll={parseEventPosition(search.get("event")) === null}
       actions={<CopyTicketLinkButton ticketId={ticketId} />}
       {...layout}
     >

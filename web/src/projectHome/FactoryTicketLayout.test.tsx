@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FactoryTicketLayout } from "./FactoryTicketLayout";
 
@@ -22,7 +22,68 @@ function Draft({ label = "Draft" }: { label?: string }) {
   );
 }
 
+function HistoryProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="history-location">{location.pathname + location.search}</output>
+      <button type="button" onClick={() => navigate(-1)}>
+        Browser Back
+      </button>
+    </>
+  );
+}
+
 describe("Factory ticket layout", () => {
+  it("replaces the phone ticket history entry when returning to the board", () => {
+    viewport.phone = true;
+    render(
+      <MemoryRouter initialEntries={["/previous", "/board?ticket=current"]} initialIndex={1}>
+        <FactoryTicketLayout
+          title="Ticket"
+          boardHref="/board"
+          expanded={false}
+          onExpandedChange={vi.fn()}
+          onClose={vi.fn()}
+        >
+          {() => <p>Details</p>}
+        </FactoryTicketLayout>
+        <HistoryProbe />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Back to board" }));
+    expect(screen.getByTestId("history-location")).toHaveTextContent("/board");
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    expect(screen.getByTestId("history-location")).toHaveTextContent("/previous");
+  });
+
+  it("restores the reading position on reopen without carrying it to another ticket", () => {
+    const layout = (scrollKey: string) => (
+      <MemoryRouter>
+        <FactoryTicketLayout
+          title="Ticket"
+          scrollKey={scrollKey}
+          boardHref="?"
+          expanded={false}
+          onExpandedChange={vi.fn()}
+          onClose={vi.fn()}
+        >
+          {() => <p>Ticket content</p>}
+        </FactoryTicketLayout>
+      </MemoryRouter>
+    );
+    const view = render(layout("ticket-reading-first"));
+    const main = screen.getByTestId("factory-ticket-main");
+    main.scrollTop = 240;
+    fireEvent.scroll(main);
+    view.unmount();
+    const reopened = render(layout("ticket-reading-first"));
+    expect(screen.getByTestId("factory-ticket-main").scrollTop).toBe(240);
+    reopened.rerender(layout("ticket-reading-second"));
+    expect(screen.getByTestId("factory-ticket-main").scrollTop).toBe(0);
+  });
+
   it("keeps title and composer inputs, focus and scroll through phone and expanded presentations", () => {
     const layout = (expanded: boolean) => (
       <MemoryRouter>

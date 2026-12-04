@@ -1,14 +1,7 @@
 // A Factory project's home: its tickets in the project's stage lanes, with a
 // ticket's detail open in a side panel. Filing needs Editor; the server decides.
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -49,6 +42,7 @@ import {
   type TicketGroup,
 } from "@/lib/factoryApi";
 import { endStages, finishedSummary, stageOutcome } from "@/lib/factoryStages";
+import { useScrollRestore } from "@/shell/useScrollRestore";
 import { FactoryShareButton } from "./FactoryShareDialog";
 import { FactoryProjectSpend } from "./FactoryProjectSpend";
 import { FactoryProjectInsights } from "./FactoryProjectInsights";
@@ -186,6 +180,7 @@ function FactoryProjectHome({
   // Each newly selected ticket starts restored, including browser-history navigation.
   if (expansion.ticketId !== ticketId) setExpansion({ ticketId, expanded: false });
   const expanded = expansion.ticketId === ticketId && expansion.expanded;
+  const boardHidden = expanded || (phone && ticketId !== null);
   useLayoutEffect(() => {
     const active = document.activeElement;
     if (
@@ -265,13 +260,13 @@ function FactoryProjectHome({
         closeChat();
       } else if (!(event.target instanceof HTMLElement && isTextEntry(event.target))) {
         event.preventDefault();
-        if (expanded) setExpansion({ ticketId, expanded: false });
+        if (expanded && !phone) setExpansion({ ticketId, expanded: false });
         else closePanel();
       }
     }
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [ticketId, closePanel, closeChat, chatSessionId, expanded]);
+  }, [ticketId, closePanel, closeChat, chatSessionId, expanded, phone]);
 
   if (settings.isPending) {
     return (
@@ -301,11 +296,8 @@ function FactoryProjectHome({
     <div className="flex min-h-0 min-w-0 flex-1">
       <div
         ref={boardRef}
-        hidden={expanded || (phone && ticketId !== null)}
-        className={cn(
-          "relative min-h-0 min-w-0 flex-1",
-          expanded || (phone && ticketId !== null) ? "hidden" : "flex",
-        )}
+        hidden={boardHidden}
+        className={cn("relative min-h-0 min-w-0 flex-1", boardHidden ? "hidden" : "flex")}
       >
         <TicketCardRelationsProvider>
           <FactoryNewTicketDialog projectId={projectId}>
@@ -319,6 +311,7 @@ function FactoryProjectHome({
               groupingsReported={settings.data.ticket_filter_groups !== undefined}
               searchQuery={searchQuery}
               selectedTicketId={ticketId}
+              scrollPaused={boardHidden}
               betaViews={
                 settings.data.beta_available === true ? (
                   <>
@@ -413,6 +406,7 @@ function FactoryTicketBoard({
   groupingsReported,
   searchQuery,
   selectedTicketId,
+  scrollPaused,
   overlayClearance,
 }: {
   projectId: string;
@@ -430,6 +424,7 @@ function FactoryTicketBoard({
   betaViews: ReactNode;
   searchQuery: string;
   selectedTicketId: string | null;
+  scrollPaused: boolean;
   overlayClearance?: string;
 }) {
   const searchTerm = useDebouncedValue(searchQuery.trim(), SEARCH_DEBOUNCE_MS);
@@ -632,6 +627,7 @@ function FactoryTicketBoard({
                 return (
                   <TicketLane
                     inTab
+                    scrollPaused={scrollPaused}
                     projectId={projectId}
                     stage={stage}
                     countLabel={undefined}
@@ -651,6 +647,7 @@ function FactoryTicketBoard({
               return (
                 <TicketLane
                   key={stage.id}
+                  scrollPaused={scrollPaused}
                   projectId={projectId}
                   stage={stage}
                   countLabel={count && formatTicketCount(count)}
@@ -732,6 +729,7 @@ function TicketLane({
   dragHeld = false,
   suppressClick,
   inTab = false,
+  scrollPaused = false,
   selectedTicketId,
   overlayClearance,
 }: {
@@ -753,6 +751,7 @@ function TicketLane({
   suppressClick?: () => boolean;
   /** Fills a phone's lane tab, whose trigger already names it. */
   inTab?: boolean;
+  scrollPaused?: boolean;
   selectedTicketId: string | null;
   overlayClearance?: string;
 }) {
@@ -812,6 +811,8 @@ function TicketLane({
       onCollapsedChange={onCollapsedChange}
       droppable={draggable}
       inTab={inTab}
+      scrollKey={scrollPaused ? null : JSON.stringify(["factory-lane", projectId, stage.id])}
+      scrollReady={lane.data !== undefined}
       overlayClearance={overlayClearance}
     >
       {content}
@@ -859,6 +860,8 @@ function LaneShell({
   onCollapsedChange,
   droppable = false,
   inTab = false,
+  scrollKey = null,
+  scrollReady = false,
   children,
   overlayClearance,
 }: {
@@ -870,9 +873,13 @@ function LaneShell({
   /** A dragged card can be dropped here, moving it to this stage. */
   droppable?: boolean;
   inTab?: boolean;
+  scrollKey?: string | null;
+  scrollReady?: boolean;
   children: ReactNode;
   overlayClearance?: string;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const onScroll = useScrollRestore(scrollRef, collapsed ? null : scrollKey, scrollReady);
   const drop = useDroppable({
     id: `lane:${stage.id}`,
     data: { stageId: stage.id },
@@ -969,6 +976,8 @@ function LaneShell({
         </div>
       )}
       <div
+        ref={scrollRef}
+        onScroll={onScroll}
         className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-0.5 pb-2"
         style={{ paddingBottom: overlayClearance }}
       >
