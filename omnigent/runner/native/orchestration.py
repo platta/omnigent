@@ -3112,6 +3112,9 @@ async def _auto_create_pi_terminal(
     credential_warning: str | None = None
     effort_notice: str | None = None
     model_notice: str | None = None
+    # Set only when this session gets a runner-managed Pi agent dir; the relay is
+    # injected into that dir and nowhere else.
+    managed_pi_agent_dir: Path | None = None
     from omnigent.inference_config import binding_for_harness, load_runtime_inference_config
 
     pi_binding = binding_for_harness(load_runtime_inference_config(), "pi-native")
@@ -3138,8 +3141,9 @@ async def _auto_create_pi_terminal(
         else:
             provider = await asyncio.to_thread(resolve_pi_native_provider, model=spec_model)
         if provider is not None:
+            managed_pi_agent_dir = bridge_dir / "pi-agent"
             launch = pi_native_provider_launch(
-                bridge_dir / "pi-agent",
+                managed_pi_agent_dir,
                 provider,
                 launch_config.reasoning_effort,
                 selection=spec_model,
@@ -3171,6 +3175,23 @@ async def _auto_create_pi_terminal(
     agent_dir = Path(pi_env.get(PI_CODING_AGENT_DIR_ENV_VAR) or global_pi_agent_dir()).expanduser()
     if not agent_dir.is_absolute():
         agent_dir = launch_config.workspace / agent_dir
+    # Give a managed Pi agent dir the Omnigent relay as a native MCP server named
+    # ``omnigent``, so its tools arrive as ``mcp__omnigent__*`` — the same names
+    # Claude Code and Codex use — instead of only through the extension's
+    # ``pi.registerTool`` surface. Only the managed dir is touched; a session on
+    # Pi's own login keeps using the user's config untouched. Gated on the relay
+    # actually starting: an entry with nothing to route calls back to would be
+    # dead weight in ``pi mcp list``.
+    if (
+        managed_pi_agent_dir is not None
+        and server_client is not None
+        and ensure_comment_relay is not None
+    ):
+        from omnigent.inner.pi_mcp import inject_relay_server_into_pi_config
+
+        await asyncio.to_thread(
+            inject_relay_server_into_pi_config, managed_pi_agent_dir, bridge_dir
+        )
     pi_args = _build_pi_native_args(
         terminal_launch_args=launch_config.terminal_launch_args,
         extension_path=pi_extension,

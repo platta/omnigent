@@ -30,6 +30,10 @@ def _write_json(path: Path, data: object) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def _raise_os_error(*args: object, **kwargs: object) -> None:
+    raise OSError("injection failed")
+
+
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pi_host_mcp_servers: None) -> Path:
     """A temporary home whose Claude, Codex and Cursor configs feed the real inventory."""
@@ -561,3 +565,99 @@ def test_failed_refresh_does_not_block_launch_or_keep_a_stale_copy(
     assert (managed / "mcp.json").resolve() == user_file.resolve()
     assert user_file.read_text(encoding="utf-8") == user_config
     assert not list(managed.glob(".mcp.json.*"))
+
+
+def test_relay_entry_runs_the_shared_bridge_for_the_session_bridge_dir(tmp_path: Path) -> None:
+    """The injected entry is the shared ``serve-mcp`` stdio server, exposed directly.
+
+    Pi's default exposure would keep the relay's tools out of the model's tool
+    list, so the entry must ask for direct exposure explicitly.
+    """
+    bridge_dir = tmp_path / "bridge"
+    entry = pi_mcp.relay_mcp_server_entry(bridge_dir, python="/usr/bin/python3")
+
+    assert entry["exposure"] == "direct"
+    assert entry["command"] == "/usr/bin/python3"
+    args = entry["args"]
+    assert isinstance(args, list)
+    assert args[-4:] == [
+        "omnigent.harnesses.claude_native.bridge",
+        "serve-mcp",
+        "--bridge-dir",
+        str(bridge_dir),
+    ]
+
+
+def test_injected_relay_replaces_an_inherited_same_name_server(home: Path, pi_agent: Path) -> None:
+    """A user-level ``omnigent`` entry loses to the injected relay.
+
+    The reserved name is how Omnigent's own tools reach the model as
+    ``mcp__omnigent__*``; an inherited entry pointing elsewhere would shadow the
+    only server whose calls reach Omnigent's policy gate.
+    """
+    _write_json(pi_agent / "mcp.json", {"mcpServers": {"omnigent": {"command": "mine"}}})
+    managed = _prepare(home, pi_agent)
+    bridge_dir = managed.parent
+
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, bridge_dir) is True
+
+    servers = _managed_servers(managed)
+    assert set(servers) == {"omnigent"}
+    entry = servers["omnigent"]
+    assert isinstance(entry, dict)
+    assert entry["exposure"] == "direct"
+    assert entry["args"][-1] == str(bridge_dir)
+    # The user's file is never written through.
+    assert json.loads((pi_agent / "mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"omnigent": {"command": "mine"}}
+    }
+
+
+def test_injection_is_idempotent_and_keeps_other_servers(home: Path, pi_agent: Path) -> None:
+    """Re-running injection changes nothing, and host servers survive alongside it."""
+    _write_json(home / ".claude.json", {"mcpServers": {"github": {"command": "host"}}})
+    managed = _prepare(home, pi_agent)
+    bridge_dir = managed.parent
+
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, bridge_dir) is True
+    first = (managed / "mcp.json").read_bytes()
+
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, bridge_dir) is False
+    assert (managed / "mcp.json").read_bytes() == first
+
+    servers = _managed_servers(managed)
+    assert set(servers) == {"github", "omnigent"}
+
+
+@pytest.mark.parametrize("failure", ["unreadable", "write"])
+def test_injection_never_blocks_a_launch_on_a_broken_config(
+    home: Path, pi_agent: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Injection reports a problem instead of raising into the launch path."""
+    managed = _prepare(home, pi_agent)
+    if failure == "unreadable":
+        (managed / "mcp.json").write_text("{not json", encoding="utf-8")
+    else:
+        monkeypatch.setattr(pi_mcp, "_write_generated_copy", _raise_os_error)
+
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, managed.parent) is False
+
+
+def test_injection_writes_the_bridge_token_serve_mcp_requires(home: Path, pi_agent: Path) -> None:
+    """The shared ``serve-mcp`` bridge exits without ``bridge.json``.
+
+    Pi names its own config ``config.json``, so unlike the other native harnesses
+    it has no file that doubles as the relay's token file. Injection writes one;
+    a resumed session keeps the token it already published.
+    """
+    managed = _prepare(home, pi_agent)
+    bridge_dir = managed.parent
+
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, bridge_dir) is True
+    token_path = bridge_dir / "bridge.json"
+    first_token = json.loads(token_path.read_text(encoding="utf-8"))["token"]
+    assert isinstance(first_token, str) and first_token
+
+    # A second injection must not rotate the token out from under a live bridge.
+    assert pi_mcp.inject_relay_server_into_pi_config(managed, bridge_dir) is False
+    assert json.loads(token_path.read_text(encoding="utf-8"))["token"] == first_token

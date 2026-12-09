@@ -362,6 +362,18 @@ function wrapExtensionUi(ctx, config) {
   };
 }
 
+// Tools served by Omnigent's MCP relay arrive as ``mcp__omnigent__*``. They are
+// policy-evaluated server-side (relay -> ProxyMcpManager -> the session's /mcp
+// proxy), so the hook must skip them exactly as Claude-native and Codex-native
+// do — see ``hook_payload_to_evaluation_request`` in
+// ``omnigent/native/native_policy_hook.py``. Connector-native MCP servers a user
+// configures themselves keep their own ``mcp__<server>__*`` names and stay gated.
+const RELAY_MCP_TOOL_PREFIX = "mcp__omnigent__";
+
+function isRelayMcpToolName(toolName) {
+  return typeof toolName === "string" && toolName.startsWith(RELAY_MCP_TOOL_PREFIX);
+}
+
 // A missing verdict blocks native tools; declining an ordinary dialog does not.
 async function evalNativePolicyHttp(config, toolName, args) {
   if (!config || !config.serverUrl || !config.sessionId || typeof fetch !== "function") {
@@ -2663,7 +2675,8 @@ module.exports = function (pi) {
     // so skip the hook-level eval for them to avoid double-evaluation and, for
     // ASK policies, a double prompt. Pi's own built-in tools (read/shell/etc)
     // are NOT bridged and stay gated here.
-    if (bridgedTools.has((event && event.toolName) || "")) {
+    const toolName = (event && event.toolName) || "";
+    if (bridgedTools.has(toolName) || isRelayMcpToolName(toolName)) {
       return;
     }
     // Evaluate TOOL_CALL policy via the Omnigent server's session-level HTTP

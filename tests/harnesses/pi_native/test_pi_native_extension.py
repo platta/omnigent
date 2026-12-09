@@ -2103,6 +2103,12 @@ def test_bridged_tool_call_skips_hook_policy_eval(tmp_path: Path) -> None:
     execute() runs, so the hook-level ``policies/evaluate`` call would
     double-evaluate (and, for ASK, double-prompt). The hook must skip bridged
     tool names but still evaluate Pi's own built-in tools.
+
+    Relay-sourced MCP tools (``mcp__omnigent__*``, served by the injected
+    ``serve-mcp`` bridge) take the same path and must be skipped too, matching
+    the prefix rule Claude-native and Codex-native apply in
+    ``native_policy_hook.hook_payload_to_evaluation_request``. A user-configured
+    connector MCP server keeps its own name and stays gated.
     """
     node = shutil.which("node")
     if node is None:
@@ -2181,6 +2187,31 @@ require(extensionPath)(pi);
     policyUrls.length,
     1,
     "non-bridged tool must trigger hook-level policy eval: " + JSON.stringify(policyUrls),
+  );
+
+  // Relay-served MCP tool: routed through ProxyMcpManager, so the server already
+  // gated it. Must not be evaluated a second time here.
+  await handlers.tool_call(
+    { toolCallId: "t3", toolName: "mcp__omnigent__probeTool", input: {} },
+    ctx,
+  );
+  assert.equal(
+    policyUrls.length,
+    1,
+    "relay MCP tool must not trigger hook-level policy eval: " + JSON.stringify(policyUrls),
+  );
+
+  // A connector MCP server the user configured themselves is NOT ours; it keeps
+  // its own namespace and must stay gated by the hook.
+  await handlers.tool_call(
+    { toolCallId: "t4", toolName: "mcp__github__search_repositories", input: {} },
+    ctx,
+  );
+  assert.equal(
+    policyUrls.length,
+    2,
+    "user-configured MCP tool must trigger hook-level policy eval: " +
+      JSON.stringify(policyUrls),
   );
 })().catch((error) => {
   console.error(error && error.stack ? error.stack : error);

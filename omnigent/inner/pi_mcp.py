@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import re
+import secrets
+import sys
 import tempfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -378,3 +380,108 @@ def _fall_back_to_user_link(target: Path, source: Path, digest: Path) -> None:
             _restore_user_link(target, source, digest)
     except OSError:
         _logger.exception("Could not relink the user's Pi MCP config into %s", target.parent)
+
+
+def relay_mcp_server_entry(bridge_dir: Path, *, python: str | None = None) -> PiMcpServer:
+    """Build the Pi ``mcp.json`` entry that connects Pi to the Omnigent tool relay.
+
+    This is the Pi counterpart of :func:`omnigent.harnesses.claude_native.bridge.
+    build_mcp_config`: one stdio server named ``omnigent`` running the shared
+    ``serve-mcp`` bridge for *bridge_dir*. Pi names its tools
+    ``mcp__omnigent__<tool>``, the same convention Claude Code and Codex use, so
+    an operator policy written against ``mcp__omnigent__*`` matches every native
+    harness.
+
+    Unlike the Claude and Cursor entries this one sets ``"exposure": "direct"``,
+    because Pi's default exposure (``codemode``) would keep the relay's tools out
+    of the model's tool list entirely; direct exposure restores the surface
+    ``pi.registerTool`` gives today.
+
+    :param bridge_dir: The session's bridge directory, holding ``tool_relay.json``.
+    :param python: Interpreter that runs the bridge module. ``None`` uses
+        :data:`sys.executable`.
+    :returns: A Pi ``mcpServers`` entry.
+    """
+    from omnigent.harnesses.claude_native.bridge import _serve_mcp_entry
+
+    # The bridge root is derived from tempfile at import time, so the subprocess
+    # must inherit the runner's TMPDIR rather than an empty one.
+    tmpdir = os.environ.get("TMPDIR", "/tmp")
+    entry: dict[str, object] = dict(
+        _serve_mcp_entry(python or sys.executable, str(bridge_dir), tmpdir)
+    )
+    entry["exposure"] = "direct"
+    return entry
+
+
+#: The shared ``serve-mcp`` bridge reads its bearer token from this file in the
+#: bridge dir and exits without it. Every harness that reuses that bridge writes
+#: one; Pi names its own config ``config.json``, so the token needs its own file.
+_BRIDGE_TOKEN_FILE = "bridge.json"
+
+
+def write_bridge_token(bridge_dir: Path) -> None:
+    """Write the token file the shared ``serve-mcp`` bridge requires at startup.
+
+    ``serve-mcp`` refuses to start without a bearer token in
+    ``<bridge_dir>/bridge.json``. The value only guards that bridge's own local
+    control endpoint — the token it presents *to* the tool relay comes from
+    ``tool_relay.json``, which the runner writes when the relay starts. Mirrors
+    :func:`omnigent.harnesses.cursor_native.bridge.write_mcp_bridge_config`.
+
+    An existing file is kept: a resumed session keeps its published control
+    endpoint rather than invalidating whatever is already talking to it.
+
+    :param bridge_dir: The session's bridge directory.
+    """
+    path = bridge_dir / _BRIDGE_TOKEN_FILE
+    if path.exists():
+        return
+    bridge_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    payload = json.dumps({"token": secrets.token_urlsafe(32)}, sort_keys=True) + "\n"
+    _write_private_file(path, payload.encode())
+
+
+def inject_relay_server_into_pi_config(agent_dir: Path, bridge_dir: Path) -> bool:
+    """Make the managed Pi agent dir's ``mcp.json`` carry the Omnigent relay server.
+
+    The injected ``omnigent`` entry replaces any same-named entry the user's own
+    config contributes, so the relay is always reachable under the reserved name
+    regardless of what the host inventory or ``~/.pi/agent/mcp.json`` contains.
+    A managed dir whose ``mcp.json`` is a symlink to the user's file becomes a
+    private copy first; the user's file is never written through.
+
+    :param agent_dir: The managed Pi agent dir (``PI_CODING_AGENT_DIR``).
+    :param bridge_dir: The session's bridge directory.
+    :returns: ``True`` when the config was rewritten.
+    """
+    from omnigent.host.mcp_inventory import OMNIGENT_RELAY_SERVER
+
+    target = agent_dir / PI_MCP_CONFIG_NAME
+    digest = agent_dir / _GENERATED_DIGEST_NAME
+    try:
+        # A managed dir is seeded by the settings writer, but injection must not
+        # depend on that having happened.
+        agent_dir.mkdir(parents=True, exist_ok=True)
+        # serve-mcp exits without its token file, so write it before Pi spawns it.
+        write_bridge_token(bridge_dir)
+        data = _read_user_config(target)
+        if data is None:
+            return False
+        # An absent or empty config still gets the relay: a managed dir with no
+        # MCP file of its own must not launch without Omnigent's tools.
+        servers = data.get("mcpServers")
+        if not isinstance(servers, dict):
+            servers = {}
+        entry = relay_mcp_server_entry(bridge_dir)
+        # An inherited same-name entry loses to the injected one: the relay is
+        # the only server whose calls reach Omnigent's policy gate.
+        kept = {name: value for name, value in servers.items() if name != OMNIGENT_RELAY_SERVER}
+        merged: dict[str, object] = {**kept, OMNIGENT_RELAY_SERVER: entry}
+        if servers == merged:
+            return False
+        _write_generated_copy(target, digest, {**data, "mcpServers": merged})
+        return True
+    except Exception:
+        _logger.exception("Could not inject the Omnigent relay into %s", target)
+        return False
