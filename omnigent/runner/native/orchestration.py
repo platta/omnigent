@@ -3044,6 +3044,33 @@ async def _auto_create_pi_terminal(
         pi_tools = await filter_native_relay_browser_tools(
             relay_tools, session_id=session_id, server_client=server_client
         )
+        # The Pi extension registers its relayed tools once at load, so the
+        # agent's registry MCP services must be discovered before the launch:
+        # schemas that only reach tool_relay.json (the comment-relay path) never
+        # become callable tools. Discovery is per-service and namespaced like
+        # the rest of the runner's MCP surface; failures degrade to whatever was
+        # collected so far.
+        if (
+            server_client is not None
+            and spec_for_tools is not None
+            and getattr(spec_for_tools, "mcp_servers", None)
+        ):
+            from omnigent.runner.proxy_mcp_manager import ProxyMcpManager
+
+            mcp = await ProxyMcpManager(session_id, server_client).schemas_for(spec_for_tools)
+            known = {schema.get("name") for schema in pi_tools}
+            pi_tools.extend(
+                schema
+                for schema in mcp.schemas
+                if isinstance(schema.get("name"), str) and schema["name"] not in known
+            )
+            for service, error in mcp.failures.items():
+                _logger.warning(
+                    "Pi-native MCP %r unavailable: %s",
+                    service,
+                    error,
+                    extra={"session_id": session_id},
+                )
     except Exception:  # tool registration is additive
         _logger.warning(
             "Failed to build pi-native tool schemas for session %s; "

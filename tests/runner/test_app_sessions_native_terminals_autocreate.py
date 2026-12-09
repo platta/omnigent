@@ -82,7 +82,7 @@ from omnigent.runner.resource_registry import (
 )
 from omnigent.runner.session_init_protocol import RunnerSessionInitEnvelope
 from omnigent.runtime.prompt import SIDE_REFERENCE_ONLY_INSTRUCTIONS, WORKSPACE_IMAGE_INSTRUCTION
-from omnigent.spec.types import AgentSpec, ExecutorSpec, ToolGroupsConfig
+from omnigent.spec.types import AgentSpec, ExecutorSpec, MCPServerConfig, ToolGroupsConfig
 from omnigent.stores.conversation_store import FORK_CARRY_HISTORY_LABEL_KEY, SIDE_CHAT_LABEL_KEY
 from omnigent.terminals import TerminalRegistry
 from tests._helpers.managed_mcp import expand_entry_value
@@ -8327,3 +8327,96 @@ async def test_auto_create_claude_terminal_default_pin_requires_a_fresh_catalog(
         assert model_catalog_store.read_catalog("claude-native", fingerprint) == refreshed
 
     await fake_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_auto_create_pi_terminal_registers_registry_mcp_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Registry MCP tools must reach the Pi extension's ``config.json``.
+
+    The runner discovers the agent's registry MCP services through
+    ``ProxyMcpManager.schemas_for`` and merges the namespaced schemas into the
+    tool surface handed to ``write_extension_files``. The Pi extension registers
+    its relayed tools once at load, so a schema missing from ``config.json`` is
+    a tool the session can never call — even though the comment relay carries it.
+
+    Regression test for managed registry MCP tools (e.g. an Atlassian server)
+    being absent from the Pi-native tool surface while present in
+    ``tool_relay.json``.
+    """
+    import omnigent.harnesses.pi_native.bridge as pi_native_bridge
+    import omnigent.harnesses.pi_native.credentials as pi_native_credentials
+    import omnigent.harnesses.pi_native.main as pi_native
+
+    monkeypatch.setenv("RUNNER_SERVER_URL", "http://127.0.0.1:8000")
+    monkeypatch.delenv("OMNIGENT_PI_ENV_UNSET", raising=False)
+    monkeypatch.setattr(pi_native_bridge, "_BRIDGE_ROOT", tmp_path / "pi-bridge")
+    monkeypatch.setattr(pi_native, "resolve_pi_executable", lambda: "pi")
+    monkeypatch.setattr(
+        pi_native_credentials, "resolve_pi_native_provider", lambda **_kwargs: None
+    )
+
+    async def _fake_launch_config(**_kwargs: Any) -> _PiNativeLaunchConfig:
+        return _PiNativeLaunchConfig(
+            workspace=tmp_path,
+            server_url="http://127.0.0.1:8000",
+            terminal_launch_args=None,
+            external_session_id=None,
+        )
+
+    monkeypatch.setattr("omnigent.runner.app._pi_native_launch_config", _fake_launch_config)
+    monkeypatch.setattr("omnigent.runner._entry._make_auth_token_factory", lambda: lambda: "tok")
+
+    captured: dict[str, Any] = {}
+
+    class _FakeResourceRegistry(SessionResourceRegistry):
+        """Record the launched terminal spec without opening an OS terminal."""
+
+        terminal_registry = None
+
+        async def launch_required_terminal(
+            self, *, session_id: str, spec: Any, **_kwargs: Any
+        ) -> SessionResourceView:
+            captured["spec"] = spec
+            return SessionResourceView(
+                id="terminal_pi_main",
+                type="terminal",
+                session_id=session_id,
+                name="pi:main",
+                metadata={"terminal_name": "pi", "session_key": "main", "running": True},
+            )
+
+    def _handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/mcp/tracker":
+            body = json.loads(request.content)
+            result = {"tools": [{"name": "read_ticket", "inputSchema": {"type": "object"}}]}
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_handle), base_url="http://test-server"
+    ) as server_client:
+        agent_spec = AgentSpec(
+            spec_version=1,
+            name="pi",
+            executor=ExecutorSpec(),
+            mcp_servers=[MCPServerConfig(name="tracker", transport="registry")],
+        )
+        await _auto_create_pi_terminal(
+            "a3f81c2de4b5470f9d6e8b0c1a2f4e6d",
+            _FakeResourceRegistry(),  # type: ignore[arg-type]
+            lambda _sid, _evt: None,
+            server_client=server_client,
+            agent_spec=agent_spec,
+        )
+
+    config = json.loads(
+        Path(captured["spec"].env[pi_native_bridge.PI_NATIVE_CONFIG_ENV_VAR]).read_text()
+    )
+    tool_names = {tool["name"] for tool in config["tools"]}
+    assert "tracker__read_ticket" in tool_names, (
+        "registry MCP tools never reach the Pi extension config.json; the "
+        "session cannot call them even though tool_relay.json carries them"
+    )
